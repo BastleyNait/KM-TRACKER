@@ -55,6 +55,21 @@ class Prefs(ctx: Context) {
         get() = p.getBoolean("trackingActive", false)
         set(v) = p.edit().putBoolean("trackingActive", v).apply()
 
+    // Aviso "¿Vas en la Hunter?" cuando el celular va en carro sin viaje
+    var nudgeEnabled: Boolean
+        get() = p.getBoolean("nudgeEnabled", true)
+        set(v) = p.edit().putBoolean("nudgeEnabled", v).apply()
+    var nudgeCooldownUntil: Long
+        get() = p.getLong("nudgeCooldownUntil", 0)
+        set(v) = p.edit().putLong("nudgeCooldownUntil", v).apply()
+    var lastFix: Triple<Double, Double, Long>?
+        get() = if (!p.contains("fixT")) null else Triple(
+            p.getString("fixLat", "0")!!.toDouble(), p.getString("fixLon", "0")!!.toDouble(), p.getLong("fixT", 0))
+        set(v) {
+            if (v == null) p.edit().remove("fixT").apply()
+            else p.edit().putString("fixLat", v.first.toString()).putString("fixLon", v.second.toString()).putLong("fixT", v.third).apply()
+        }
+
     /** Costo por km de respaldo (S/ 50 / 127 km según las fotos del 18/12). */
     var manualCostPerKm: Double
         get() = p.getFloat("manualCostPerKm", 0.39f).toDouble()

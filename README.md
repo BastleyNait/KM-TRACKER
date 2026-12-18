@@ -6,6 +6,8 @@ App Android para repartir el combustible de la Changan Hunter según los km que 
   - **Etiqueta Bluetooth de la Hunter** (Xiaomi Tag u otra de Google Find Hub / Apple Find My): el celular la busca en segundo plano; cuando la ve muy cerca y el carro arranca, empieza a medir con el GPS. Cuando deja de verla 4 minutos, cierra el viaje.
   - **Bluetooth de la radio** (si la Hunter tiene): al conectarse empieza; al desconectarse espera 3 minutos y cierra.
   - **Botón** "Iniciar viaje", siempre disponible.
+  - **Aviso "¿Vas en la Hunter?"**: si el celular va a velocidad de carro y no hay viaje, pregunta con una notificación; "Sí, manejo yo" empieza el viaje.
+- **Cuadre con el odómetro (km sin dueño):** si un viaje no se registró, el odómetro lo delata. Ver abajo.
 - **Sabe quién maneja:** cada celular se configura con el nombre de su dueño.
 - **Recargas:** quién pagó, cuántos soles y la autonomía antes y después. Con eso calcula el costo real por km (tus fotos del 18/12: S/ 50 subieron la autonomía de 259 a 386 km, o sea S/ 0.39 por km).
 - **Reparto semanal:** km de cada uno, cuánto consumió, cuánto puso, quién le pasa cuánto a quién para quedar a mano, y cuánto debería poner cada uno la semana siguiente.
@@ -85,6 +87,23 @@ app/       App Android (sin librerías externas: GPS, Bluetooth, notificaciones,
 supabase/  Tablas y políticas de seguridad
 web/       Resumen web (PWA)
 ```
+
+## Km sin dueño: el cuadre con el odómetro
+
+Ninguna detección es perfecta (un celular que no se conectó, uno sin batería, alguien que manejó sin la app). Por eso la app no depende solo de detectar: **cuadra con el odómetro**.
+
+1. Anota el odómetro en cada recarga (campo "Odómetro" en Recargas) o cuando quieras con **Solo anotar el odómetro** (por ejemplo, cada domingo).
+2. Entre dos lecturas, la app compara los km del odómetro con la suma de los viajes registrados.
+3. Si faltan 2 km o más, en Inicio aparece **Km sin dueño**. Toca la línea y elige: los manejó uno, el otro, mitad y mitad, o según lo que manejó cada uno en ese periodo.
+4. Los km elegidos se guardan como viajes "km sin dueño" y entran al reparto de la semana de la segunda lectura.
+
+El GPS suele medir 1 a 3 % menos que el odómetro, así que es normal ver unos pocos km sin dueño en cada periodo; "según lo que manejó cada uno" los reparte justo. Si siempre salen, ajusta "Corrección GPS vs odómetro" en Ajustes.
+
+## El aviso "¿Vas en la Hunter?"
+
+Usa el proveedor de ubicación **pasivo** de Android: no prende el GPS por su cuenta, solo recibe las ubicaciones que el celular ya calcula para otras apps. Por eso no gasta batería, pero puede llegar unos minutos tarde o, en un celular que casi no pide ubicación, no llegar. También salta si vas en taxi o en otro carro: toca **No** y no pregunta otra vez en 45 minutos. Necesita la ubicación en "Permitir todo el tiempo".
+
+La alternativa más precisa es el reconocimiento de actividad de Google ("en vehículo"), que necesita las librerías de Google Play; se puede agregar si el aviso pasivo se queda corto.
 
 ## Detección por la etiqueta: cómo funciona y su riesgo
 

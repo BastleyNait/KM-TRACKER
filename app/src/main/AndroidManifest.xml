@@ -59,6 +59,11 @@
             android:name=".TagScanReceiver"
             android:exported="false" />
 
+        <!-- Aviso "¿Vas en la Hunter?" (ubicación pasiva) -->
+        <receiver
+            android:name=".DriveNudgeReceiver"
+            android:exported="false" />
+
         <!-- Reactiva el escaneo de la etiqueta al prender el celular o actualizar la app -->
         <receiver
             android:name=".BootReceiver"

@@ -157,5 +157,6 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         Prefs(ctx).trackingActive = false
         TagScanner.syncBackgroundScan(ctx)
+        DriveNudge.sync(ctx)
     }
 }

@@ -26,7 +26,11 @@ import android.widget.Spinner
 import android.widget.Switch
 import android.widget.Toast
 import pe.hunterkm.core.Refuel
+import pe.hunterkm.core.ClaimMode
+import pe.hunterkm.core.OdoGap
 import pe.hunterkm.core.TagAdvert
+import pe.hunterkm.core.splitGap
+import pe.hunterkm.core.unownedKm
 import pe.hunterkm.core.Trip
 import pe.hunterkm.core.Week
 import pe.hunterkm.core.kmText
@@ -83,6 +87,7 @@ class MainActivity : Activity() {
         handler.post(ticker)
         if (prefs.syncConfigured) Sync.requestSoon(this)
         TagScanner.syncBackgroundScan(this)
+        DriveNudge.sync(this)
         render()
     }
 
@@ -134,6 +139,20 @@ class MainActivity : Activity() {
             }
         })
 
+        val gaps = unownedKm(Store.refuels(), Store.trips())
+        if (gaps.isNotEmpty()) content.addView(card {
+            addView(title("Km sin dueño"))
+            addView(text("El odómetro avanzó más de lo que suman los viajes. Toca para decir de quién son.", 13f, C.MUTED))
+            gaps.forEach { g ->
+                val line = "Del ${fmt("d MMM", g.fromMs)} al ${fmt("d MMM", g.toMs)}: odómetro ${g.odoKm} km, viajes ${kmText(g.tripKm)} → " +
+                    "${kmText(g.gapKm)} sin dueño"
+                addView(text(line, 14f, C.BAD).apply {
+                    setPadding(0, dp(8), 0, dp(8))
+                    setOnClickListener { claimGap(g) }
+                })
+            }
+        })
+
         val s = summarize(week, prefs.drivers, Store.trips(), Store.refuels(), prefs.manualCostPerKm, prefs.weeklyBudget)
         content.addView(card {
             addView(hbox {
@@ -166,7 +185,7 @@ class MainActivity : Activity() {
             if (weekTrips.isEmpty()) addView(text("Todavía no hay viajes esta semana.", 14f, C.MUTED))
             weekTrips.forEach { t ->
                 val line = "${fmt("EEE d, HH:mm", t.startedAt)}–${fmt("HH:mm", t.endedAt!!)} · ${t.driver} · ${kmText(t.km)}" +
-                    (when (t.source) { "bt" -> " · BT"; "tag" -> " · etiqueta"; else -> "" }) + (if (t.discarded) " · descartado" else "") +
+                    (when (t.source) { "bt" -> " · BT"; "tag" -> " · etiqueta"; "claim" -> " · km sin dueño"; else -> "" }) + (if (t.discarded) " · descartado" else "") +
                     (if (!t.synced && prefs.syncConfigured) " · sin subir" else "")
                 addView(text(line, 14f, if (t.discarded) C.MUTED else C.TEXT).apply {
                     setPadding(0, dp(8), 0, dp(8))
@@ -175,6 +194,32 @@ class MainActivity : Activity() {
             }
             addView(text("Toca un viaje para corregir los km, cambiar quién manejó o descartarlo.", 12f, C.MUTED))
         })
+    }
+
+    private fun claimGap(g: OdoGap) {
+        val drivers = prefs.drivers
+        val byUse = drivers.joinToString(" / ") { d ->
+            val total = g.tripKm
+            if (total > 0) "${((g.byDriver[d] ?: 0.0) / total * 100).toInt()} %" else "50 %"
+        }
+        val options = drivers.map { "Los manejó $it" } + listOf("Mitad y mitad", "Según lo que manejó cada uno ($byUse)")
+        AlertDialog.Builder(this)
+            .setTitle("${kmText(g.gapKm)} sin dueño")
+            .setItems(options.toTypedArray()) { _, i ->
+                val split = when {
+                    i < drivers.size -> splitGap(g, drivers, ClaimMode.ONE, drivers[i])
+                    i == drivers.size -> splitGap(g, drivers, ClaimMode.HALF)
+                    else -> splitGap(g, drivers, ClaimMode.BY_USE)
+                }
+                val now = System.currentTimeMillis()
+                split.forEach { (who, km) ->
+                    Store.putTrip(Trip(Store.newId(), who, g.claimAtMs, g.claimAtMs, km, "claim", updatedAt = now))
+                }
+                Sync.requestSoon(this)
+                render()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     private fun startManual() {
@@ -226,7 +271,7 @@ class MainActivity : Activity() {
             addView(labeled("Soles", amount))
             addView(labeled("Autonomía antes de echar (km)", before))
             addView(labeled("Autonomía después (km)", after))
-            addView(labeled("Odómetro (opcional)", odo))
+            addView(labeled("Odómetro (para cuadrar los km)", odo))
             addView(text("Con la autonomía antes y después la app calcula el costo real por km.", 12f, C.MUTED))
             addView(button("Guardar recarga") {
                 val s = amount.dbl()
@@ -239,16 +284,34 @@ class MainActivity : Activity() {
                 render()
             })
         })
+        val reading = field("Ej. 21402", number = true)
+        content.addView(card {
+            addView(title("Solo anotar el odómetro"))
+            addView(text("Anótalo cuando quieras (por ejemplo, cada domingo). Con dos lecturas la app compara el odómetro con los viajes y te muestra los km sin dueño.", 12f, C.MUTED))
+            addView(labeled("Odómetro (km)", reading))
+            addView(button("Guardar lectura", primary = false) {
+                val odoKm = reading.int()
+                if (odoKm == null) { Toast.makeText(this@MainActivity, "Pon el número del odómetro", Toast.LENGTH_SHORT).show(); return@button }
+                val now = System.currentTimeMillis()
+                Store.putRefuel(Refuel(Store.newId(), prefs.myName, now, 0.0, null, null, odoKm, note = "lectura", updatedAt = now))
+                Sync.requestSoon(this@MainActivity)
+                Toast.makeText(this@MainActivity, "Lectura guardada", Toast.LENGTH_SHORT).show()
+                render()
+            })
+        })
         content.addView(card {
             addView(title("Historial"))
             val list = Store.refuels().filter { !it.deleted }
             if (list.isEmpty()) addView(text("Sin recargas todavía.", 14f, C.MUTED))
             list.forEach { r ->
                 val gain = r.autonomyGained?.let { " · +$it km de autonomía (${soles(r.soles / it)}/km)" } ?: ""
-                addView(text("${fmt("EEE d MMM, HH:mm", r.at)} · ${r.payer} · ${soles(r.soles)}$gain", 14f).apply {
+                val odoText = r.odometer?.let { " · odómetro $it" } ?: ""
+                val line = if (r.soles <= 0) "${fmt("EEE d MMM, HH:mm", r.at)} · lectura de odómetro: ${r.odometer ?: "?"} km (${r.payer})"
+                    else "${fmt("EEE d MMM, HH:mm", r.at)} · ${r.payer} · ${soles(r.soles)}$gain$odoText"
+                addView(text(line, 14f).apply {
                     setPadding(0, dp(8), 0, dp(8))
                     setOnClickListener {
-                        AlertDialog.Builder(this@MainActivity).setMessage("¿Borrar esta recarga?")
+                        AlertDialog.Builder(this@MainActivity).setMessage(if (r.soles <= 0) "¿Borrar esta lectura?" else "¿Borrar esta recarga?")
                             .setPositiveButton("Borrar") { _, _ ->
                                 Store.putRefuel(r.copy(deleted = true, updatedAt = System.currentTimeMillis(), synced = false))
                                 Sync.requestSoon(this@MainActivity)
@@ -280,6 +343,7 @@ class MainActivity : Activity() {
 
         val auto = Switch(this).apply { text = "Empezar y terminar viajes solo"; isChecked = prefs.autoDetect }
         val useTag = Switch(this).apply { text = "Detectar por la etiqueta (Xiaomi Tag)"; isChecked = prefs.tagEnabled }
+        val nudge = Switch(this).apply { text = "Preguntarme \"¿Vas en la Hunter?\" si voy en carro sin viaje"; isChecked = prefs.nudgeEnabled }
         content.addView(card {
             addView(title("Detectar la camioneta"))
             addView(text("Etiqueta de la Hunter", 15f, bold = true))
@@ -293,6 +357,8 @@ class MainActivity : Activity() {
             addView(text("Empareja tu celular con la radio de la Hunter primero (desde los ajustes de Bluetooth del celular).", 12f, C.MUTED))
             addView(button("Elegir radio de la Hunter", primary = false) { pickCarDevice() })
             addView(auto)
+            addView(nudge)
+            addView(text("El aviso usa la ubicación que el celular ya calcula para otras apps: no gasta batería, pero puede llegar unos minutos tarde.", 12f, C.MUTED))
         })
 
         content.addView(card {
@@ -337,6 +403,8 @@ class MainActivity : Activity() {
             prefs.me = if (mine.checkedRadioButtonId == 2) "B" else "A"
             prefs.autoDetect = auto.isChecked
             prefs.tagEnabled = useTag.isChecked
+            prefs.nudgeEnabled = nudge.isChecked
+            DriveNudge.sync(this)
             TagScanner.syncBackgroundScan(this)?.let { if (prefs.tagEnabled) Toast.makeText(this, "Etiqueta: $it", Toast.LENGTH_LONG).show() }
             cost.dbl()?.let { prefs.manualCostPerKm = it }
             budget.dbl()?.let { prefs.weeklyBudget = it }

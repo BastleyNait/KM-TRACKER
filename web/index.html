@@ -156,6 +156,7 @@ function render() {
     : '<li class="muted">Sin viajes esta semana.</li>';
   $('refuels').innerHTML = s.wr.length ? s.wr.map(r => {
     const g = (r.autonomy_after ?? 0) - (r.autonomy_before ?? 0);
+    if (!(r.soles > 0)) return `<li class="muted">${fd(r.at, { weekday: 'short', day: 'numeric' })} · lectura de odómetro: ${esc(String(r.odometer ?? '?'))} km</li>`;
     return `<li>${fd(r.at, { weekday: 'short', day: 'numeric' })} · ${esc(r.payer)} · ${fmtS(r.soles)}${g > 0 ? ` · +${g} km de autonomía` : ''}</li>`;
   }).join('') : '<li class="muted">Sin recargas esta semana.</li>';
 }

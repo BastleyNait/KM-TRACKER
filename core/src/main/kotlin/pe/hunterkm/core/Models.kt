@@ -10,7 +10,7 @@ data class Trip(
     val startedAt: Long,
     val endedAt: Long?,
     val km: Double,
-    /** "bt" (Bluetooth de la radio), "manual" o "auto". */
+    /** "bt" (radio), "tag" (etiqueta BLE), "manual", "nudge" (aviso "¿Vas en la Hunter?") o "claim" (km sin dueño reclamados). */
     val source: String,
     /** true si el que llevaba el celular no manejaba (iba de copiloto). */
     val discarded: Boolean = false,

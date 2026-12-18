@@ -107,6 +107,7 @@ class TrackingService : Service(), LocationListener {
         }
         nm().notify(NOTIF_TRIP, buildNotification())
         nm().cancel(NOTIF_DETECTED)
+        nm().cancel(DriveNudge.NOTIF_NUDGE)
         requestLocation()
         startTagScan()
         handler.removeCallbacks(watchdog)
