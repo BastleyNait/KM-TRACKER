@@ -15,7 +15,7 @@ import android.os.Build
 import pe.hunterkm.core.haversineM
 
 /**
- * Aviso "¿Vas en la Hunter?": si el celular se mueve a velocidad de carro y no hay viaje
+ * Aviso "¿Vas en el Chango?": si el celular se mueve a velocidad de carro y no hay viaje
  * en curso, pregunta con una notificación.
  *
  * Usa el proveedor de ubicación PASIVO: no prende el GPS por su cuenta, solo recibe las
@@ -65,7 +65,7 @@ object DriveNudge {
         )
         val n = Notification.Builder(ctx, TrackingService.CHANNEL_ALERT)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentTitle("¿Vas en la Hunter?")
+            .setContentTitle("¿Vas en el Chango?")
             .setContentText("Parece que vas en carro y no hay viaje registrado")
             .setContentIntent(yes)
             .setAutoCancel(true)

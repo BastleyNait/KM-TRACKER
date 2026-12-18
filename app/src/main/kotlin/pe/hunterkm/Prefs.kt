@@ -82,17 +82,14 @@ class Prefs(ctx: Context) {
         get() = p.getFloat("gpsFactor", 1.0f).toDouble()
         set(v) = p.edit().putFloat("gpsFactor", v.toFloat()).apply()
 
-    // Supabase (opcional)
-    var supabaseUrl: String
-        get() = p.getString("supabaseUrl", "")!!
-        set(v) = p.edit().putString("supabaseUrl", v.trim().trimEnd('/')).apply()
-    var supabaseKey: String
-        get() = p.getString("supabaseKey", "")!!
-        set(v) = p.edit().putString("supabaseKey", v.trim()).apply()
+    // AWS Amplify (opcional): URL de la API GraphQL (data.url en amplify_outputs.json)
+    var apiUrl: String
+        get() = p.getString("apiUrl", "")!!
+        set(v) = p.edit().putString("apiUrl", v.trim()).apply()
     var carCode: String
         get() = p.getString("carCode", "")!!
         set(v) = p.edit().putString("carCode", v.trim()).apply()
-    val syncConfigured: Boolean get() = supabaseUrl.startsWith("https://") && supabaseKey.isNotEmpty() && carCode.length >= 6
+    val syncConfigured: Boolean get() = apiUrl.startsWith("https://") && carCode.length >= 6
     var lastSync: Long
         get() = p.getLong("lastSync", 0)
         set(v) = p.edit().putLong("lastSync", v).apply()

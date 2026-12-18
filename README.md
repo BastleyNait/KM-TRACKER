@@ -6,12 +6,12 @@ App Android para repartir el combustible de la Changan Hunter según los km que 
   - **Etiqueta Bluetooth de la Hunter** (Xiaomi Tag u otra de Google Find Hub / Apple Find My): el celular la busca en segundo plano; cuando la ve muy cerca y el carro arranca, empieza a medir con el GPS. Cuando deja de verla 4 minutos, cierra el viaje.
   - **Bluetooth de la radio** (si la Hunter tiene): al conectarse empieza; al desconectarse espera 3 minutos y cierra.
   - **Botón** "Iniciar viaje", siempre disponible.
-  - **Aviso "¿Vas en la Hunter?"**: si el celular va a velocidad de carro y no hay viaje, pregunta con una notificación; "Sí, manejo yo" empieza el viaje.
+  - **Aviso "¿Vas en el Chango?"**: si el celular va a velocidad de carro y no hay viaje, pregunta con una notificación; "Sí, manejo yo" empieza el viaje.
 - **Cuadre con el odómetro (km sin dueño):** si un viaje no se registró, el odómetro lo delata. Ver abajo.
 - **Sabe quién maneja:** cada celular se configura con el nombre de su dueño.
 - **Recargas:** quién pagó, cuántos soles y la autonomía antes y después. Con eso calcula el costo real por km (tus fotos del 18/12: S/ 50 subieron la autonomía de 259 a 386 km, o sea S/ 0.39 por km).
 - **Reparto semanal:** km de cada uno, cuánto consumió, cuánto puso, quién le pasa cuánto a quién para quedar a mano, y cuánto debería poner cada uno la semana siguiente.
-- **Los dos celulares ven lo mismo** si conectas Supabase (gratis). Sin Supabase funciona igual, pero cada celular solo ve lo suyo.
+- **Los dos celulares ven lo mismo** si conectas AWS Amplify. Sin Amplify funciona igual, pero cada celular solo ve lo suyo.
 - **Página web** (`web/`) para ver el resumen desde la compu o agregarla al celular como PWA.
 
 ## Cómo decide el reparto
@@ -42,7 +42,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 
 ### Firma (para poder actualizar sin desinstalar)
 
-Sin configurar nada, el APK se firma con una clave de debug. En GitHub cada build genera una distinta, así que para actualizar habría que desinstalar primero (y se pierden los datos que no estén en Supabase). Para evitarlo, crea una clave una vez:
+Sin configurar nada, el APK se firma con una clave de debug. En GitHub cada build genera una distinta, así que para actualizar habría que desinstalar primero (y se pierden los datos que no estén en Amplify). Para evitarlo, crea una clave una vez:
 
 ```bash
 keytool -genkeypair -v -keystore hunter.jks -alias hunter -keyalg RSA -keysize 2048 -validity 10000
@@ -66,25 +66,29 @@ En celulares Xiaomi, Huawei, Oppo o Samsung con ahorro de batería agresivo, ade
 
 Si Android no deja iniciar solo (falta algún permiso), sale una notificación "Estás en la Hunter": tócala y el viaje empieza.
 
-## Compartir datos entre los dos celulares (Supabase)
+## Compartir datos entre los dos celulares (AWS Amplify Gen 2)
 
-1. Crea un proyecto gratis en Supabase.
-2. *SQL Editor* → pega `supabase/schema.sql` → *Run*.
-3. *Project Settings → API*: copia la **Project URL** y la clave **anon public**.
-4. En Ajustes de la app (en los dos celulares) pon la URL, la clave y el **mismo código de la camioneta** (6+ caracteres, mejor largo y raro). Ese código es la "contraseña" de sus datos: las políticas de la base solo muestran filas con ese código.
+El backend está en `amplify/`: una API GraphQL (AppSync) con dos tablas (DynamoDB) y una función que revisa el **código secreto de la camioneta** en cada llamada. No hay usuarios ni contraseñas: quien tenga el código puede leer y escribir.
 
-La app sube y baja datos al abrirse, al guardar una recarga y al terminar cada viaje.
+1. En la consola de AWS abre **AWS Amplify** → *Create new app* → *GitHub* → elige `KM-TRACKER`, rama `main`. Amplify detecta `amplify.yml` solo.
+2. Antes del primer despliegue (o si falla por esto), ve a *Hosting → Secrets* y crea el secreto **`CAR_CODE`** con un código largo y raro (12+ caracteres). Ese código es la contraseña de sus datos.
+3. Espera a que termine el despliegue. Publica la página `web/` y, junto a ella, `amplify_outputs.json`: ahí está la **URL de la API** (`data.url`, termina en `/graphql`). No tiene secretos.
+4. En Ajustes de la app (en los dos celulares) pon esa URL y el mismo `CAR_CODE`.
+
+Para probar sin la consola: `npm install`, `npx ampx sandbox secret set CAR_CODE` y `npx ampx sandbox` (necesita credenciales de AWS en tu compu); genera `amplify_outputs.json` en la raíz.
+
+La app sube y baja datos al abrirse, al guardar una recarga y al terminar cada viaje. Con dos personas el uso es mínimo (unos cientos de llamadas por semana).
 
 ## Página web (opcional)
 
-`web/` es una página estática (PWA) con el mismo resumen semanal. Ábrela con cualquier hosting estático (por ejemplo Vercel o GitHub Pages) o localmente con `npx serve web`, y pon los mismos datos de Supabase.
+`web/` es una página estática (PWA) con el mismo resumen semanal. Amplify Hosting la publica sola con cada push; la URL de la API se llena sola y solo pides el código de la camioneta.
 
 ## Estructura
 
 ```
 core/      Cálculo del reparto y filtro del GPS (Kotlin puro, con pruebas)
-app/       App Android (sin librerías externas: GPS, Bluetooth, notificaciones, Supabase por REST)
-supabase/  Tablas y políticas de seguridad
+app/       App Android (sin librerías externas: GPS, Bluetooth, notificaciones, Amplify por GraphQL)
+amplify/   Backend AWS Amplify Gen 2 (datos + función que valida el código de la camioneta)
 web/       Resumen web (PWA)
 ```
 
@@ -92,14 +96,14 @@ web/       Resumen web (PWA)
 
 Ninguna detección es perfecta (un celular que no se conectó, uno sin batería, alguien que manejó sin la app). Por eso la app no depende solo de detectar: **cuadra con el odómetro**.
 
-1. Anota el odómetro en cada recarga (campo "Odómetro" en Recargas) o cuando quieras con **Solo anotar el odómetro** (por ejemplo, cada domingo).
+1. Escribe el número del odómetro en cada recarga (campo "Odómetro" en Recargas), sin foto. Si pasa una semana con viajes y nadie lo anotó, Inicio te lo pide; también puedes anotarlo cuando quieras con **Solo anotar el odómetro**.
 2. Entre dos lecturas, la app compara los km del odómetro con la suma de los viajes registrados.
 3. Si faltan 2 km o más, en Inicio aparece **Km sin dueño**. Toca la línea y elige: los manejó uno, el otro, mitad y mitad, o según lo que manejó cada uno en ese periodo.
 4. Los km elegidos se guardan como viajes "km sin dueño" y entran al reparto de la semana de la segunda lectura.
 
 El GPS suele medir 1 a 3 % menos que el odómetro, así que es normal ver unos pocos km sin dueño en cada periodo; "según lo que manejó cada uno" los reparte justo. Si siempre salen, ajusta "Corrección GPS vs odómetro" en Ajustes.
 
-## El aviso "¿Vas en la Hunter?"
+## El aviso "¿Vas en el Chango?"
 
 Usa el proveedor de ubicación **pasivo** de Android: no prende el GPS por su cuenta, solo recibe las ubicaciones que el celular ya calcula para otras apps. Por eso no gasta batería, pero puede llegar unos minutos tarde o, en un celular que casi no pide ubicación, no llegar. También salta si vas en taxi o en otro carro: toca **No** y no pregunta otra vez en 45 minutos. Necesita la ubicación en "Permitir todo el tiempo".
 

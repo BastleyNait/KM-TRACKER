@@ -35,11 +35,10 @@
   <h1>Hunter Km</h1>
 
   <section id="setup" class="card" hidden>
-    <div class="big">Conectar con Supabase</div>
+    <div class="big">Conectar con AWS Amplify</div>
     <p class="muted">Los mismos datos que pusiste en Ajustes de la app. Se guardan solo en este navegador.</p>
-    <label>URL del proyecto<input id="url" placeholder="https://xxxx.supabase.co"></label>
-    <label>Clave anon<input id="key"></label>
-    <label>Código de la camioneta<input id="code"></label>
+    <label>URL de la API<input id="url" placeholder="https://xxxx.appsync-api.us-east-1.amazonaws.com/graphql"></label>
+    <label>Código de la camioneta<input id="code" type="password"></label>
     <label>Conductor 1<input id="a" value="Chebas"></label>
     <label>Conductor 2<input id="b" value="Hermano"></label>
     <label>Costo por km de respaldo (S/)<input id="cost" value="0.39"></label>
@@ -117,22 +116,40 @@ let cfg = JSON.parse(localStorage.getItem('hunterkm') || 'null');
 let ws = weekStart(Date.now());
 let data = { trips: [], refuels: [] };
 
-async function get(path) {
-  const r = await fetch(`${cfg.url}/rest/v1/${path}`, {
-    headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}`, 'x-car-code': cfg.code },
-  });
-  if (!r.ok) throw new Error(`Supabase ${r.status}: ${(await r.text()).slice(0, 160)}`);
-  return r.json();
+// API GraphQL de Amplify; el código de la camioneta va en Authorization.
+async function list(name, type, fields, filter) {
+  const out = [];
+  let nextToken = null;
+  do {
+    const r = await fetch(cfg.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: cfg.code },
+      body: JSON.stringify({
+        query: `query($f: Model${type}FilterInput, $t: String) { ${name}(filter: $f, limit: 1000, nextToken: $t) { items { ${fields} } nextToken } }`,
+        variables: { f: filter, t: nextToken },
+      }),
+    });
+    if (r.status === 401 || r.status === 403) throw new Error('El código de la camioneta no coincide');
+    if (!r.ok) throw new Error(`Amplify ${r.status}: ${(await r.text()).slice(0, 160)}`);
+    const j = await r.json();
+    if (j.errors?.length) throw new Error('Amplify: ' + j.errors[0].message);
+    out.push(...j.data[name].items.filter(Boolean));
+    nextToken = j.data[name].nextToken;
+  } while (nextToken);
+  return out;
 }
 async function load() {
   $('status').textContent = 'Cargando…';
   try {
     const since = Date.now() - 365 * DAY;
     const [trips, refuels] = await Promise.all([
-      get(`trips?select=*&started_at=gte.${since}&order=started_at.desc`),
-      get(`refuels?select=*&at=gte.${since}&order=at.desc`),
+      list('listTrips', 'Trip', 'id driver startedAt endedAt km source discarded', { startedAt: { ge: since } }),
+      list('listRefuels', 'Refuel', 'id payer at soles autonomyBefore autonomyAfter odometer deleted', { at: { ge: since } }),
     ]);
-    data = { trips, refuels };
+    data = {
+      trips: trips.map(t => ({ ...t, started_at: t.startedAt })).sort((x, y) => y.started_at - x.started_at),
+      refuels: refuels.map(r => ({ ...r, autonomy_before: r.autonomyBefore, autonomy_after: r.autonomyAfter })).sort((x, y) => y.at - x.at),
+    };
     $('status').textContent = 'Actualizado ' + new Date().toLocaleTimeString('es-PE');
   } catch (e) { $('status').textContent = e.message; }
   render();
@@ -167,16 +184,19 @@ function show() {
   if (cfg) load();
 }
 $('save').onclick = () => {
-  cfg = { url: $('url').value.trim().replace(/\/$/, ''), key: $('key').value.trim(), code: $('code').value.trim(),
+  cfg = { url: $('url').value.trim(), code: $('code').value.trim(),
           a: $('a').value.trim(), b: $('b').value.trim(), cost: $('cost').value, budget: $('budget').value };
   localStorage.setItem('hunterkm', JSON.stringify(cfg)); show();
 };
 $('reconfig').onclick = () => {
-  for (const k of ['url', 'key', 'code', 'a', 'b', 'cost', 'budget']) $(k).value = cfg[k];
+  for (const k of ['url', 'code', 'a', 'b', 'cost', 'budget']) $(k).value = cfg[k];
   cfg = null; show();
 };
 $('prev').onclick = () => { ws -= 7 * DAY; render(); };
 $('next').onclick = () => { ws += 7 * DAY; render(); };
+// Si la página está publicada en Amplify Hosting, la URL de la API viene en amplify_outputs.json.
+fetch('amplify_outputs.json').then(r => (r.ok ? r.json() : null))
+  .then(o => { if (o?.data?.url && !$('url').value) $('url').value = o.data.url; }).catch(() => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 show();
 </script>

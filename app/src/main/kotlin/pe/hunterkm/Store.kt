@@ -13,7 +13,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Base de datos local en un archivo JSON (son pocos registros por semana).
- * Funciona sin internet; la sincronización con Supabase es opcional.
+ * Funciona sin internet; la sincronización con AWS Amplify es opcional.
  */
 object Store {
     private lateinit var file: File
@@ -85,7 +85,7 @@ object Store {
         tmp.renameTo(file)
     }
 
-    // ---- JSON (mismo formato de columnas que Supabase) ----
+    // ---- JSON del archivo local ----
 
     fun tripToJson(t: Trip, forServer: Boolean = false): JSONObject = JSONObject()
         .put("id", t.id).put("driver", t.driver)

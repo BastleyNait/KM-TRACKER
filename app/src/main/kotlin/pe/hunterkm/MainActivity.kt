@@ -139,6 +139,27 @@ class MainActivity : Activity() {
             }
         })
 
+        // Pedir el odómetro solo cuando hace falta: hubo viajes y no hay lectura en 7 días.
+        val now = System.currentTimeMillis()
+        val lastReading = Store.refuels().filter { !it.deleted && it.odometer != null }.maxOfOrNull { it.at } ?: 0L
+        val recentTrips = Store.trips().any { !it.discarded && it.startedAt > now - 7 * 86_400_000L }
+        if (recentTrips && now - lastReading > 7 * 86_400_000L) {
+            val reading = field("Ej. 21402", number = true)
+            content.addView(card {
+                addView(title("Anota el odómetro"))
+                addView(text(if (lastReading == 0L) "Con esta lectura y la próxima, la app revisa que no falten km." else "Hace más de una semana que nadie lo anota. Es solo el número, sin foto.", 13f, C.MUTED))
+                addView(labeled("Odómetro (km)", reading))
+                addView(button("Guardar lectura") {
+                    val odoKm = reading.int()
+                    if (odoKm == null) { Toast.makeText(this@MainActivity, "Pon el número del odómetro", Toast.LENGTH_SHORT).show(); return@button }
+                    val t = System.currentTimeMillis()
+                    Store.putRefuel(Refuel(Store.newId(), prefs.myName, t, 0.0, null, null, odoKm, note = "lectura", updatedAt = t))
+                    Sync.requestSoon(this@MainActivity)
+                    render()
+                })
+            })
+        }
+
         val gaps = unownedKm(Store.refuels(), Store.trips())
         if (gaps.isNotEmpty()) content.addView(card {
             addView(title("Km sin dueño"))
@@ -343,7 +364,7 @@ class MainActivity : Activity() {
 
         val auto = Switch(this).apply { text = "Empezar y terminar viajes solo"; isChecked = prefs.autoDetect }
         val useTag = Switch(this).apply { text = "Detectar por la etiqueta (Xiaomi Tag)"; isChecked = prefs.tagEnabled }
-        val nudge = Switch(this).apply { text = "Preguntarme \"¿Vas en la Hunter?\" si voy en carro sin viaje"; isChecked = prefs.nudgeEnabled }
+        val nudge = Switch(this).apply { text = "Preguntarme \"¿Vas en el Chango?\" si voy en carro sin viaje"; isChecked = prefs.nudgeEnabled }
         content.addView(card {
             addView(title("Detectar la camioneta"))
             addView(text("Etiqueta de la Hunter", 15f, bold = true))
@@ -381,8 +402,7 @@ class MainActivity : Activity() {
             addView(text("Si en un viaje el GPS marca 10 km y el odómetro 10.5, pon 1.05.", 12f, C.MUTED))
         })
 
-        val url = field("https://xxxx.supabase.co", prefs.supabaseUrl)
-        val key = field("anon key", prefs.supabaseKey)
+        val url = field("https://xxxx.appsync-api.us-east-1.amazonaws.com/graphql", prefs.apiUrl)
         val code = field("Código secreto de la camioneta", prefs.carCode)
         val status = when {
             prefs.lastSyncError != null && prefs.syncConfigured -> "Último error: ${prefs.lastSyncError}"
@@ -390,10 +410,9 @@ class MainActivity : Activity() {
             else -> "Sin configurar: los datos solo quedan en este celular."
         }
         content.addView(card {
-            addView(title("Compartir con tu hermano (Supabase)"))
-            addView(labeled("URL del proyecto", url))
-            addView(labeled("Clave anon", key))
-            addView(labeled("Código de la camioneta (el mismo en ambos celulares, 6+ letras)", code))
+            addView(title("Compartir con tu hermano (AWS Amplify)"))
+            addView(labeled("URL de la API (data.url de amplify_outputs.json)", url))
+            addView(labeled("Código de la camioneta (el secreto CAR_CODE, igual en ambos celulares)", code))
             addView(text(status, 12f, C.MUTED))
         })
 
@@ -409,8 +428,7 @@ class MainActivity : Activity() {
             cost.dbl()?.let { prefs.manualCostPerKm = it }
             budget.dbl()?.let { prefs.weeklyBudget = it }
             factor.dbl()?.takeIf { it in 0.8..1.3 }?.let { prefs.gpsFactor = it }
-            prefs.supabaseUrl = url.text.toString()
-            prefs.supabaseKey = key.text.toString()
+            prefs.apiUrl = url.text.toString()
             prefs.carCode = code.text.toString()
             Toast.makeText(this, "Guardado", Toast.LENGTH_SHORT).show()
             if (prefs.syncConfigured) Sync.requestSoon(this) { err ->

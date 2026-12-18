@@ -4,3 +4,9 @@ local.properties
 .idea/
 *.iml
 .DS_Store
+
+# AWS Amplify
+node_modules/
+.amplify/
+amplify_outputs.json
+.npm/
