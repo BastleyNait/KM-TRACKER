@@ -20,21 +20,36 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import pe.hunterkm.core.GpsOdometer
+import pe.hunterkm.core.TagTripLogic
 import pe.hunterkm.core.Trip
 import pe.hunterkm.core.kmText
 
 /**
- * Servicio en primer plano que mide la distancia con el GPS mientras dura el viaje.
- * Lo arranca el Bluetooth de la camioneta (CarBluetoothReceiver) o el botón manual.
+ * Servicio en primer plano que mide la distancia con el GPS.
+ *
+ * Formas de empezar:
+ * - "bt": el celular se conectó a la radio de la Hunter → el viaje empieza al toque.
+ * - "manual": botón en la app.
+ * - "tag": se vio la etiqueta BLE cerca → primero se CONFIRMA (etiqueta sostenida + velocidad
+ *   de carro); si no se confirma en 6 min, se descarta sin guardar nada.
  */
 class TrackingService : Service(), LocationListener {
 
     private lateinit var prefs: Prefs
     private val odo = GpsOdometer()
+    private val logic = TagTripLogic()
     private var tripId: String? = null
+    private var source: String = "manual"
     private var lastSaveMs = 0L
     private val handler = Handler(Looper.getMainLooper())
     private var pendingStop: Runnable? = null
+    private var stopTagScan: (() -> Unit)? = null
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (logic.state == TagTripLogic.State.PENDING || source == "tag") handle(logic.tick(System.currentTimeMillis()))
+            handler.postDelayed(this, 20_000)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -47,51 +62,91 @@ class TrackingService : Service(), LocationListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Android reinició el servicio sin intent: solo seguimos si había un viaje abierto.
-        if (intent == null && prefs.openTripId == null) { stopSelf(); return START_NOT_STICKY }
+        if (intent == null && prefs.openTripId == null) { stopEverything(); return START_NOT_STICKY }
         when (intent?.action) {
             ACTION_STOP -> { finishTrip(discard = false); return START_NOT_STICKY }
             ACTION_DISCARD -> { finishTrip(discard = true); return START_NOT_STICKY }
             ACTION_STOP_DELAYED -> { scheduleStop(); return START_STICKY }
-            else -> startTrip(intent?.getStringExtra(EXTRA_SOURCE) ?: "manual")
+            else -> start(intent?.getStringExtra(EXTRA_SOURCE) ?: "manual")
         }
         return START_STICKY
     }
 
-    private fun startTrip(source: String) {
-        // Si el Bluetooth se reconectó a los pocos minutos (p. ej. apagaste y prendiste), seguimos el mismo viaje.
+    private fun start(newSource: String) {
         pendingStop?.let { handler.removeCallbacks(it); pendingStop = null }
-        try {
-            val n = buildNotification()
-            if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(NOTIF_TRIP, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-            } else {
-                startForeground(NOTIF_TRIP, n)
-            }
-        } catch (e: Exception) {
-            // Android no dejó usar el GPS en segundo plano (falta "Permitir todo el tiempo").
-            CarBluetoothReceiver.notifyDetected(this, "Toca para iniciar el viaje (faltan permisos para hacerlo solo)")
-            stopSelf()
-            return
-        }
-        if (tripId == null) {
-            val open = prefs.openTripId?.let { Store.trip(it) }
-            if (open != null && open.isOpen) {
-                tripId = open.id
+        if (!goForeground()) return
+        prefs.trackingActive = true
+        val now = System.currentTimeMillis()
+        val reopened = prefs.openTripId?.let { Store.trip(it) }?.takeIf { it.isOpen }
+
+        when {
+            // Ya hay viaje: si llega la radio o el botón, solo lo marcamos como seguro.
+            tripId != null -> if (newSource != "tag") logic.forceActive(now)
+
+            // El servicio se reinició con un viaje abierto: lo retomamos.
+            reopened != null -> {
+                tripId = reopened.id
+                source = reopened.source
                 odo.restore(prefs.openTripMeters)
-            } else {
-                val t = Trip(
-                    id = Store.newId(), driver = prefs.myName, startedAt = System.currentTimeMillis(),
-                    endedAt = null, km = 0.0, source = source, updatedAt = System.currentTimeMillis(),
-                )
-                Store.putTrip(t)
-                tripId = t.id
-                prefs.openTripId = t.id
-                prefs.openTripMeters = 0.0
+                logic.forceActive(now)
+            }
+
+            // Etiqueta vista: empezar a confirmar.
+            newSource == "tag" -> if (logic.state != TagTripLogic.State.PENDING) {
+                source = "tag"
+                logic.begin(now)
+            }
+
+            // Radio o botón: viaje seguro de inmediato (si estaba confirmando, se aprovecha lo medido).
+            else -> {
+                val startedAt = if (logic.state == TagTripLogic.State.PENDING) logic.pendingSince else now
+                source = newSource
+                logic.forceActive(now)
+                createTrip(startedAt)
             }
         }
         nm().notify(NOTIF_TRIP, buildNotification())
         nm().cancel(NOTIF_DETECTED)
         requestLocation()
+        startTagScan()
+        handler.removeCallbacks(watchdog)
+        handler.postDelayed(watchdog, 20_000)
+    }
+
+    private fun goForeground(): Boolean = try {
+        val n = buildNotification()
+        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_TRIP, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        else startForeground(NOTIF_TRIP, n)
+        true
+    } catch (e: Exception) {
+        // Android no dejó usar el GPS en segundo plano (falta "Permitir todo el tiempo").
+        CarBluetoothReceiver.notifyDetected(this, "Toca para iniciar el viaje (faltan permisos para hacerlo solo)")
+        stopEverything()
+        false
+    }
+
+    private fun createTrip(startedAt: Long) {
+        val now = System.currentTimeMillis()
+        val t = Trip(
+            id = Store.newId(), driver = prefs.myName, startedAt = startedAt,
+            endedAt = null, km = currentKm(), source = source, updatedAt = now,
+        )
+        Store.putTrip(t)
+        tripId = t.id
+        prefs.openTripId = t.id
+        prefs.openTripMeters = odo.meters
+    }
+
+    private fun startTagScan() {
+        if (stopTagScan != null || !prefs.tagEnabled) return
+        val threshold = prefs.tagThreshold ?: return
+        stopTagScan = TagScanner.scanNow(this, prefs.tagKind, lowLatency = false) { _, rssi ->
+            if (rssi >= threshold) {
+                val now = System.currentTimeMillis()
+                handler.post { logic.onTagSeen(now) }
+                prefs.lastTagSeen = now
+            }
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -103,19 +158,39 @@ class TrackingService : Service(), LocationListener {
     }
 
     override fun onLocationChanged(loc: Location) {
-        val id = tripId ?: return
+        val now = System.currentTimeMillis()
         val used = odo.add(
             loc.latitude, loc.longitude,
             if (loc.hasAccuracy()) loc.accuracy else 99f,
             loc.time,
             if (loc.hasSpeed()) loc.speed else null,
         )
-        val now = System.currentTimeMillis()
+        if (logic.state == TagTripLogic.State.PENDING) {
+            handle(logic.onSpeed(now, if (loc.hasSpeed()) loc.speed else 0f))
+            return
+        }
+        val id = tripId ?: return
         if (used && now - lastSaveMs > 15_000) {
             lastSaveMs = now
             prefs.openTripMeters = odo.meters
             Store.trip(id)?.let { Store.putTrip(it.copy(km = currentKm(), updatedAt = now)) }
             nm().notify(NOTIF_TRIP, buildNotification())
+        }
+    }
+
+    private fun handle(a: TagTripLogic.Action) {
+        when (a) {
+            TagTripLogic.Action.CONFIRM -> {
+                createTrip(logic.pendingSince)
+                nm().notify(NOTIF_TRIP, buildNotification())
+            }
+            TagTripLogic.Action.ABORT -> {
+                // No era un viaje en la Hunter: no guardamos nada y esperamos 10 min antes de volver a intentar.
+                prefs.tagCooldownUntil = System.currentTimeMillis() + 10 * 60_000L
+                stopEverything()
+            }
+            TagTripLogic.Action.END -> finishTrip(discard = false)
+            TagTripLogic.Action.NONE -> {}
         }
     }
 
@@ -127,9 +202,9 @@ class TrackingService : Service(), LocationListener {
 
     private fun currentKm() = odo.meters / 1000.0 * prefs.gpsFactor
 
-    /** Al desconectarse el Bluetooth esperamos 3 min antes de cerrar el viaje. */
+    /** Al desconectarse la radio esperamos 3 min antes de cerrar el viaje. */
     private fun scheduleStop() {
-        if (tripId == null) { stopSelf(); return }
+        if (tripId == null || source != "bt") return
         pendingStop?.let { handler.removeCallbacks(it) }
         val r = Runnable { finishTrip(discard = false) }
         pendingStop = r
@@ -138,32 +213,39 @@ class TrackingService : Service(), LocationListener {
     }
 
     private fun finishTrip(discard: Boolean) {
-        pendingStop?.let { handler.removeCallbacks(it) }; pendingStop = null
-        (getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(this)
         val id = tripId ?: prefs.openTripId
         if (id != null) {
-            Store.trip(id)?.let { t ->
+            Store.trip(id)?.takeIf { it.isOpen }?.let { t ->
                 val km = if (tripId != null) currentKm() else prefs.openTripMeters / 1000.0 * prefs.gpsFactor
                 val now = System.currentTimeMillis()
-                if (km < MIN_TRIP_KM && !discard) {
-                    // Viajes de menos de 300 m (mover el carro en la cochera) se marcan descartados.
-                    Store.putTrip(t.copy(endedAt = now, km = km, discarded = true, updatedAt = now))
-                } else {
-                    Store.putTrip(t.copy(endedAt = now, km = km, discarded = discard, updatedAt = now))
-                }
+                // Viajes de menos de 300 m (mover el carro en la cochera) se marcan descartados.
+                val drop = discard || km < MIN_TRIP_KM
+                Store.putTrip(t.copy(endedAt = now, km = km, discarded = drop, updatedAt = now))
             }
         }
+        stopEverything()
+        Sync.requestSoon(this)
+    }
+
+    private fun stopEverything() {
+        pendingStop?.let { handler.removeCallbacks(it) }; pendingStop = null
+        handler.removeCallbacks(watchdog)
+        stopTagScan?.invoke(); stopTagScan = null
+        (getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(this)
         tripId = null
         prefs.openTripId = null
         prefs.openTripMeters = 0.0
+        prefs.trackingActive = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
-        Sync.requestSoon(this)
     }
 
     override fun onDestroy() {
         // Si Android mata el servicio, el viaje queda abierto y se retoma al volver a arrancar.
         if (tripId != null) prefs.openTripMeters = odo.meters
+        prefs.trackingActive = false
+        handler.removeCallbacks(watchdog)
+        stopTagScan?.invoke(); stopTagScan = null
         (getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(this)
         super.onDestroy()
     }
@@ -182,11 +264,17 @@ class TrackingService : Service(), LocationListener {
             this, 2, Intent(this, TrackingService::class.java).setAction(ACTION_DISCARD),
             PendingIntent.FLAG_IMMUTABLE,
         )
-        val title = if (ending) "Cerrando viaje en 3 min…" else "Viaje de ${prefs.myName} en la Hunter"
+        val pending = logic.state == TagTripLogic.State.PENDING && tripId == null
+        val title = when {
+            ending -> "Cerrando viaje en 3 min…"
+            pending -> "Etiqueta de la Hunter cerca: confirmando viaje…"
+            else -> "Viaje de ${prefs.myName} en la Hunter"
+        }
+        val text = if (pending) "Empieza a contar cuando arranques" else kmText(currentKm()) + " registrados"
         return Notification.Builder(this, CHANNEL_TRIP)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle(title)
-            .setContentText(kmText(currentKm()) + " registrados")
+            .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(open)

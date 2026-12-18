@@ -2,6 +2,7 @@ package pe.hunterkm
 
 import android.content.Context
 import android.content.SharedPreferences
+import pe.hunterkm.core.TagKind
 
 /** Ajustes de este celular. */
 class Prefs(ctx: Context) {
@@ -31,6 +32,28 @@ class Prefs(ctx: Context) {
     var autoDetect: Boolean
         get() = p.getBoolean("autoDetect", true)
         set(v) = p.edit().putBoolean("autoDetect", v).apply()
+
+    // Etiqueta BLE (Xiaomi Tag / Find Hub / Find My)
+    var tagEnabled: Boolean
+        get() = p.getBoolean("tagEnabled", false)
+        set(v) = p.edit().putBoolean("tagEnabled", v).apply()
+    var tagKind: TagKind?
+        get() = p.getString("tagKind", null)?.let { runCatching { TagKind.valueOf(it) }.getOrNull() }
+        set(v) = p.edit().putString("tagKind", v?.name).apply()
+    /** Señal mínima (dBm) para considerar que la etiqueta está "dentro del carro". */
+    var tagThreshold: Int?
+        get() = if (p.contains("tagThreshold")) p.getInt("tagThreshold", -70) else null
+        set(v) { if (v == null) p.edit().remove("tagThreshold").apply() else p.edit().putInt("tagThreshold", v).apply() }
+    var lastTagSeen: Long
+        get() = p.getLong("lastTagSeen", 0)
+        set(v) = p.edit().putLong("lastTagSeen", v).apply()
+    var tagCooldownUntil: Long
+        get() = p.getLong("tagCooldownUntil", 0)
+        set(v) = p.edit().putLong("tagCooldownUntil", v).apply()
+    /** true mientras TrackingService está corriendo (confirmando o con viaje). */
+    var trackingActive: Boolean
+        get() = p.getBoolean("trackingActive", false)
+        set(v) = p.edit().putBoolean("trackingActive", v).apply()
 
     /** Costo por km de respaldo (S/ 50 / 127 km según las fotos del 18/12). */
     var manualCostPerKm: Double

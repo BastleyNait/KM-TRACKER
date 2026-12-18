@@ -26,6 +26,7 @@ import android.widget.Spinner
 import android.widget.Switch
 import android.widget.Toast
 import pe.hunterkm.core.Refuel
+import pe.hunterkm.core.TagAdvert
 import pe.hunterkm.core.Trip
 import pe.hunterkm.core.Week
 import pe.hunterkm.core.kmText
@@ -81,6 +82,7 @@ class MainActivity : Activity() {
         Store.addListener(onStoreChange)
         handler.post(ticker)
         if (prefs.syncConfigured) Sync.requestSoon(this)
+        TagScanner.syncBackgroundScan(this)
         render()
     }
 
@@ -119,10 +121,15 @@ class MainActivity : Activity() {
                 })
             } else {
                 addView(title("Sin viaje en curso"))
-                val how = if (prefs.carBtAddress != null && prefs.autoDetect)
-                    "Empieza solo al conectarte al Bluetooth \"${prefs.carBtName ?: prefs.carBtAddress}\"."
-                else "Elige la radio de la Hunter en Ajustes para que empiece solo."
+                val ways = buildList {
+                    if (prefs.autoDetect && prefs.tagEnabled && prefs.tagThreshold != null) add("al ver la etiqueta de la Hunter y arrancar")
+                    if (prefs.autoDetect && prefs.carBtAddress != null) add("al conectarte al Bluetooth \"${prefs.carBtName ?: prefs.carBtAddress}\"")
+                }
+                val how = if (ways.isNotEmpty()) "Empieza solo " + ways.joinToString(" o ") + "."
+                else "Configura la etiqueta o la radio en Ajustes para que empiece solo."
                 addView(text(how, 14f, C.MUTED))
+                if (prefs.tagEnabled && prefs.lastTagSeen > 0)
+                    addView(text("Etiqueta vista por última vez: ${fmt("d MMM HH:mm", prefs.lastTagSeen)}", 12f, C.MUTED))
                 addView(button("Iniciar viaje de ${prefs.myName}") { startManual() })
             }
         })
@@ -159,7 +166,7 @@ class MainActivity : Activity() {
             if (weekTrips.isEmpty()) addView(text("Todavía no hay viajes esta semana.", 14f, C.MUTED))
             weekTrips.forEach { t ->
                 val line = "${fmt("EEE d, HH:mm", t.startedAt)}–${fmt("HH:mm", t.endedAt!!)} · ${t.driver} · ${kmText(t.km)}" +
-                    (if (t.source == "bt") " · BT" else "") + (if (t.discarded) " · descartado" else "") +
+                    (when (t.source) { "bt" -> " · BT"; "tag" -> " · etiqueta"; else -> "" }) + (if (t.discarded) " · descartado" else "") +
                     (if (!t.synced && prefs.syncConfigured) " · sin subir" else "")
                 addView(text(line, 14f, if (t.discarded) C.MUTED else C.TEXT).apply {
                     setPadding(0, dp(8), 0, dp(8))
@@ -272,8 +279,16 @@ class MainActivity : Activity() {
         })
 
         val auto = Switch(this).apply { text = "Empezar y terminar viajes solo"; isChecked = prefs.autoDetect }
+        val useTag = Switch(this).apply { text = "Detectar por la etiqueta (Xiaomi Tag)"; isChecked = prefs.tagEnabled }
         content.addView(card {
             addView(title("Detectar la camioneta"))
+            addView(text("Etiqueta de la Hunter", 15f, bold = true))
+            val learned = prefs.tagThreshold?.let { "${prefs.tagKind?.label ?: "cualquier tipo"}, señal mínima $it dBm" } ?: "sin aprender"
+            addView(text("Etiqueta aprendida: $learned", 14f))
+            addView(text("Siéntate dentro de la Hunter con la etiqueta en su sitio y toca el botón. Escucho 15 segundos.", 12f, C.MUTED))
+            addView(button("Aprender la etiqueta", primary = false) { learnTag() })
+            addView(useTag)
+            addView(text("Radio de la Hunter (opcional, más seguro)", 15f, bold = true))
             addView(text("Radio elegida: " + (prefs.carBtName ?: prefs.carBtAddress ?: "ninguna"), 15f))
             addView(text("Empareja tu celular con la radio de la Hunter primero (desde los ajustes de Bluetooth del celular).", 12f, C.MUTED))
             addView(button("Elegir radio de la Hunter", primary = false) { pickCarDevice() })
@@ -321,6 +336,8 @@ class MainActivity : Activity() {
             prefs.driverB = nameB.text.toString().ifBlank { "Conductor 2" }
             prefs.me = if (mine.checkedRadioButtonId == 2) "B" else "A"
             prefs.autoDetect = auto.isChecked
+            prefs.tagEnabled = useTag.isChecked
+            TagScanner.syncBackgroundScan(this)?.let { if (prefs.tagEnabled) Toast.makeText(this, "Etiqueta: $it", Toast.LENGTH_LONG).show() }
             cost.dbl()?.let { prefs.manualCostPerKm = it }
             budget.dbl()?.let { prefs.weeklyBudget = it }
             factor.dbl()?.takeIf { it in 0.8..1.3 }?.let { prefs.gpsFactor = it }
@@ -357,6 +374,41 @@ class MainActivity : Activity() {
             }.show()
     }
 
+    private fun learnTag() {
+        if (!TagScanner.canScan(this)) {
+            Toast.makeText(this, "Primero da los permisos de ubicación y Bluetooth", Toast.LENGTH_LONG).show()
+            askNextPermission(); return
+        }
+        val wait = AlertDialog.Builder(this).setMessage("Buscando etiquetas cerca… (15 s)").setCancelable(false).show()
+        TagScanner.learn(this) { r ->
+            wait.dismiss()
+            if (r == null) {
+                Toast.makeText(this, "No pude escanear: revisa que el Bluetooth esté prendido", Toast.LENGTH_LONG).show()
+                return@learn
+            }
+            val kind = r.kind
+            if (kind == null) {
+                AlertDialog.Builder(this).setTitle("No encontré etiquetas")
+                    .setMessage("Revisa que estés dentro de la Hunter y que la etiqueta esté registrada en Find Hub (Google) o Find My (Apple). Si la etiqueta está junto a tu celular, Android a veces la oculta: prueba con el celular de tu hermano.")
+                    .setPositiveButton("OK", null).show()
+                return@learn
+            }
+            val threshold = TagAdvert.thresholdFrom(r.strongest)
+            val others = r.countByKind.keys.filter { it != kind }
+            AlertDialog.Builder(this).setTitle("Encontré una etiqueta ${kind.label}")
+                .setMessage("Señal más fuerte: ${r.strongest} dBm. Contaré viajes cuando una etiqueta de este tipo esté con señal de $threshold dBm o más y el carro se mueva." +
+                    (if (others.isNotEmpty()) "\n\nTambién vi: ${others.joinToString { it.label }}." else ""))
+                .setPositiveButton("Usar esta") { _, _ ->
+                    prefs.tagKind = kind
+                    prefs.tagThreshold = threshold
+                    prefs.tagEnabled = true
+                    TagScanner.syncBackgroundScan(this)
+                    render()
+                }
+                .setNegativeButton("Cancelar", null).show()
+        }
+    }
+
     // ---------------- Permisos ----------------
 
     private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
@@ -365,7 +417,7 @@ class MainActivity : Activity() {
     private fun permissionRows(): List<Pair<String, Boolean>> = buildList {
         add("Ubicación precisa" to granted(Manifest.permission.ACCESS_FINE_LOCATION))
         if (Build.VERSION.SDK_INT >= 29) add("Ubicación todo el tiempo" to granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
-        if (Build.VERSION.SDK_INT >= 31) add("Bluetooth (dispositivos cercanos)" to granted(Manifest.permission.BLUETOOTH_CONNECT))
+        if (Build.VERSION.SDK_INT >= 31) add("Bluetooth (dispositivos cercanos)" to (granted(Manifest.permission.BLUETOOTH_CONNECT) && granted(Manifest.permission.BLUETOOTH_SCAN)))
         if (Build.VERSION.SDK_INT >= 33) add("Notificaciones" to granted(Manifest.permission.POST_NOTIFICATIONS))
         add("Batería sin restricción" to batteryFree())
     }
@@ -376,8 +428,8 @@ class MainActivity : Activity() {
         when {
             !granted(Manifest.permission.ACCESS_FINE_LOCATION) ->
                 requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), REQ_PERMS)
-            Build.VERSION.SDK_INT >= 31 && !granted(Manifest.permission.BLUETOOTH_CONNECT) ->
-                requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), REQ_PERMS)
+            Build.VERSION.SDK_INT >= 31 && (!granted(Manifest.permission.BLUETOOTH_CONNECT) || !granted(Manifest.permission.BLUETOOTH_SCAN)) ->
+                requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN), REQ_PERMS)
             Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS) ->
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_PERMS)
             Build.VERSION.SDK_INT >= 29 && !granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION) -> {

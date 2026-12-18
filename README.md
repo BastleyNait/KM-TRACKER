@@ -2,7 +2,10 @@
 
 App Android para repartir el combustible de la Changan Hunter según los km que maneja cada uno.
 
-- **Detecta solo cuándo estás en la camioneta:** al conectarse tu celular al Bluetooth de la radio empieza a medir con el GPS; al desconectarse espera 3 minutos y cierra el viaje.
+- **Detecta solo cuándo estás en la camioneta**, de tres formas:
+  - **Etiqueta Bluetooth de la Hunter** (Xiaomi Tag u otra de Google Find Hub / Apple Find My): el celular la busca en segundo plano; cuando la ve muy cerca y el carro arranca, empieza a medir con el GPS. Cuando deja de verla 4 minutos, cierra el viaje.
+  - **Bluetooth de la radio** (si la Hunter tiene): al conectarse empieza; al desconectarse espera 3 minutos y cierra.
+  - **Botón** "Iniciar viaje", siempre disponible.
 - **Sabe quién maneja:** cada celular se configura con el nombre de su dueño.
 - **Recargas:** quién pagó, cuántos soles y la autonomía antes y después. Con eso calcula el costo real por km (tus fotos del 18/12: S/ 50 subieron la autonomía de 259 a 386 km, o sea S/ 0.39 por km).
 - **Reparto semanal:** km de cada uno, cuánto consumió, cuánto puso, quién le pasa cuánto a quién para quedar a mano, y cuánto debería poner cada uno la semana siguiente.
@@ -48,13 +51,14 @@ y guárdala en el repo como secrets `HUNTER_KEYSTORE_BASE64` y `HUNTER_KEYSTORE_
 
 ## Configurar en cada celular
 
-1. **Empareja** el celular con la radio de la Hunter (Ajustes de Bluetooth del celular), si no lo está.
+1. Si vas a usar la radio: **empareja** el celular con la radio de la Hunter (Ajustes de Bluetooth del celular).
 2. Abre Hunter Km → **Ajustes**:
    - Nombres de los dos conductores y **de quién es este celular**.
-   - **Elegir radio de la Hunter** → toca el equipo de la camioneta.
+   - **Aprender la etiqueta**: siéntate en la Hunter con la etiqueta en su sitio y tócalo; escucha 15 s y guarda el tipo de etiqueta y la señal mínima.
+   - **Elegir radio de la Hunter** (opcional) → toca el equipo de la camioneta.
    - **Dar permisos** (tócalo varias veces hasta que todo salga con ✓): ubicación precisa, ubicación **"Permitir todo el tiempo"**, dispositivos cercanos (Bluetooth), notificaciones y batería **sin restricción**.
    - Guardar.
-3. Súbete, prende la camioneta y espera a que el celular se conecte a la radio: aparece la notificación "Viaje de … en la Hunter". Tiene botones **Terminar** y **No manejo yo** (si ibas de copiloto).
+3. Súbete y arranca. Con la etiqueta, primero sale "Etiqueta de la Hunter cerca: confirmando viaje…" y, cuando pasas los 15 km/h, cambia a "Viaje de … en la Hunter" (cuenta desde que viste la etiqueta). Con la radio, el viaje empieza al conectarse. Tiene botones **Terminar** y **No manejo yo** (si ibas de copiloto).
 
 En celulares Xiaomi, Huawei, Oppo o Samsung con ahorro de batería agresivo, además pon la app en "Sin restricciones" / "Inicio automático" en los ajustes de batería del fabricante.
 
@@ -82,8 +86,26 @@ supabase/  Tablas y políticas de seguridad
 web/       Resumen web (PWA)
 ```
 
+## Detección por la etiqueta: cómo funciona y su riesgo
+
+Las etiquetas de Find Hub y Find My **cambian su dirección y su identificador cada 15 minutos más o menos**, a propósito, para que nadie pueda seguir a una persona. Por eso el celular **no puede saber con certeza que es tu etiqueta**: solo ve "una etiqueta de Google (o de Apple) muy cerca".
+
+Para no contar viajes que no son de la Hunter, la app pide tres cosas a la vez:
+
+1. Una etiqueta **del mismo tipo** que la que aprendiste (Google o Apple).
+2. **Señal fuerte**, igual o mayor que la medida dentro de la camioneta menos 12 dBm (o sea, a uno o dos metros).
+3. Que el celular se mueva **a más de 15 km/h** dentro de los 6 minutos siguientes y con la etiqueta aún cerca. Si no, se descarta sin guardar nada y espera 10 minutos antes de volver a intentar.
+
+Lo que puede salir mal:
+
+- **Falsos viajes:** si vas en un taxi o en el carro de alguien que lleva otra etiqueta del mismo tipo pegada a ti, la app puede creer que es la Hunter. Se arregla con **No manejo yo** en la notificación o descartando el viaje en la lista.
+- **Viajes que no se detectan:** Android a veces no reporta la etiqueta si está "junto a su dueño" (el celular donde se registró), y algunos celulares retrasan los escaneos en segundo plano varios minutos. En ese caso el viaje empieza tarde o no empieza: usa el botón.
+- **Gasto de batería:** el escaneo en segundo plano es de bajo consumo, pero sí gasta algo más.
+
+Si quieren algo 100 % seguro, las opciones son el Bluetooth de la radio (si la Hunter lo tiene) o una baliza BLE de identificador fijo (iBeacon/Eddystone, unos S/ 30) pegada en la camioneta; la app se puede ajustar para reconocerla por su identificador.
+
 ## Limitaciones conocidas
 
 - La distancia es del GPS del celular; suele salir 1 a 3 % menor que el odómetro. Compara un viaje con el tablero y ajusta "Corrección GPS" en Ajustes.
 - Si la radio de la Hunter acepta dos celulares a la vez y los dos van en el carro, los dos registran el viaje: el que no maneja toca **No manejo yo**.
-- El rastreador GPS de la camioneta no se usa todavía. Si su plataforma tiene API (por ejemplo, Traccar o similares), se puede leer de ahí el recorrido y usar la app solo para saber quién manejaba.
+- La detección por etiqueta no es 100 % segura (ver la sección anterior).
