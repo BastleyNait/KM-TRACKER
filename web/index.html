@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hunter Km · resumen</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#B3261E">
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --text:#1b1f24; --muted:#5f6b7a; --accent:#B3261E; --good:#1e7b3a; --bad:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#121417; --card:#1d2025; --text:#eef0f3; --muted:#9aa4b2; --good:#5cc47c; --bad:#ff7a70; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 720px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 4px 0 14px; }
+  .card { background:var(--card); border-radius:14px; padding:14px 16px; margin-bottom:12px; box-shadow:0 1px 2px rgba(0,0,0,.08); }
+  .muted { color:var(--muted); font-size:13px; }
+  table { width:100%; border-collapse:collapse; }
+  th { text-align:right; color:var(--muted); font-weight:500; font-size:12px; padding:4px 0; }
+  td { text-align:right; padding:6px 0; font-variant-numeric: tabular-nums; }
+  th:first-child, td:first-child { text-align:left; font-weight:600; }
+  .pos { color:var(--good); } .neg { color:var(--bad); }
+  .nav { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  button { font:inherit; border:1px solid var(--accent); color:var(--accent); background:transparent; border-radius:10px; padding:6px 14px; cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; }
+  input { font:inherit; width:100%; padding:8px; margin:2px 0 10px; border-radius:8px; border:1px solid #c7ccd3; background:transparent; color:var(--text); }
+  ul { list-style:none; padding:0; margin:0; } li { padding:6px 0; border-top:1px solid rgba(127,127,127,.15); }
+  .big { font-size:17px; font-weight:600; }
+  .bar { height:10px; border-radius:5px; background:rgba(127,127,127,.2); overflow:hidden; display:flex; margin:8px 0 2px; }
+  .bar span:first-child { background:var(--accent); } .bar span:last-child { background:#e8a19c; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Hunter Km</h1>
+
+  <section id="setup" class="card" hidden>
+    <div class="big">Conectar con Supabase</div>
+    <p class="muted">Los mismos datos que pusiste en Ajustes de la app. Se guardan solo en este navegador.</p>
+    <label>URL del proyecto<input id="url" placeholder="https://xxxx.supabase.co"></label>
+    <label>Clave anon<input id="key"></label>
+    <label>Código de la camioneta<input id="code"></label>
+    <label>Conductor 1<input id="a" value="Chebas"></label>
+    <label>Conductor 2<input id="b" value="Hermano"></label>
+    <label>Costo por km de respaldo (S/)<input id="cost" value="0.39"></label>
+    <label>Lo que pone cada uno por semana (S/)<input id="budget" value="50"></label>
+    <button class="primary" id="save">Guardar</button>
+  </section>
+
+  <section id="app" hidden>
+    <div class="card">
+      <div class="nav">
+        <button id="prev">◀</button>
+        <div class="big" id="weekLabel"></div>
+        <button id="next">▶</button>
+      </div>
+      <div class="bar" id="bar"><span></span><span></span></div>
+      <table>
+        <thead><tr><th></th><th>Km</th><th>Consumo</th><th>Puso</th><th>Saldo</th></tr></thead>
+        <tbody id="lines"></tbody>
+      </table>
+      <p class="muted" id="costLine"></p>
+      <p class="big" id="settle"></p>
+      <p class="muted" id="suggest"></p>
+    </div>
+    <div class="card"><div class="big">Viajes</div><ul id="trips"></ul></div>
+    <div class="card"><div class="big">Recargas</div><ul id="refuels"></ul></div>
+    <p class="muted" id="status"></p>
+    <button id="reconfig">Cambiar conexión</button>
+  </section>
+</main>
+
+<script>
+// ---- Misma lógica que core/Split.kt ----
+const DAY = 86400000;
+const fmtS = v => 'S/ ' + v.toFixed(2);
+// Lunes 00:00 hora de Lima (UTC-5, sin horario de verano)
+function weekStart(ms) {
+  const lima = new Date(ms - 5 * 3600000);
+  const dow = (lima.getUTCDay() + 6) % 7; // lunes = 0
+  const midnight = Date.UTC(lima.getUTCFullYear(), lima.getUTCMonth(), lima.getUTCDate()) + 5 * 3600000;
+  return midnight - dow * DAY;
+}
+function costPerKm(refuels, manual) {
+  const u = refuels.filter(r => !r.deleted && r.soles > 0 && r.autonomy_before != null && r.autonomy_after != null && r.autonomy_after > r.autonomy_before)
+                   .sort((x, y) => y.at - x.at).slice(0, 6);
+  if (!u.length) return { v: manual, basedOn: 'valor manual' };
+  const soles = u.reduce((s, r) => s + r.soles, 0);
+  const km = u.reduce((s, r) => s + (r.autonomy_after - r.autonomy_before), 0);
+  return { v: soles / km, basedOn: `${u.length} recarga(s) con autonomía` };
+}
+function summarize(ws, drivers, trips, refuels, manual, budgetEach) {
+  const we = ws + 7 * DAY, cost = costPerKm(refuels, manual);
+  const wt = trips.filter(t => !t.discarded && t.started_at >= ws && t.started_at < we);
+  const wr = refuels.filter(r => !r.deleted && r.at >= ws && r.at < we);
+  const names = [...new Set([...drivers, ...wt.map(t => t.driver), ...wr.map(r => r.payer)])];
+  const lines = names.map(d => {
+    const km = wt.filter(t => t.driver === d).reduce((s, t) => s + t.km, 0);
+    const paid = wr.filter(r => r.payer === d).reduce((s, r) => s + r.soles, 0);
+    return { d, km, used: km * cost.v, paid, bal: paid - km * cost.v };
+  });
+  const totalKm = lines.reduce((s, l) => s + l.km, 0);
+  const sorted = [...lines].sort((x, y) => x.bal - y.bal);
+  let settle = null;
+  if (sorted.length > 1) {
+    const amt = (sorted.at(-1).bal - sorted[0].bal) / 2;
+    if (amt >= 0.5) settle = { from: sorted[0].d, to: sorted.at(-1).d, amt };
+  }
+  const budget = budgetEach * drivers.length;
+  const sug = totalKm > 0 ? drivers.map(d => [d, Math.round(budget * (lines.find(l => l.d === d)?.km || 0) / totalKm)]) : null;
+  return { cost, lines, totalKm, settle, sug, budget, wt, wr };
+}
+
+// ---- Datos ----
+const $ = id => document.getElementById(id);
+let cfg = JSON.parse(localStorage.getItem('hunterkm') || 'null');
+let ws = weekStart(Date.now());
+let data = { trips: [], refuels: [] };
+
+async function get(path) {
+  const r = await fetch(`${cfg.url}/rest/v1/${path}`, {
+    headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}`, 'x-car-code': cfg.code },
+  });
+  if (!r.ok) throw new Error(`Supabase ${r.status}: ${(await r.text()).slice(0, 160)}`);
+  return r.json();
+}
+async function load() {
+  $('status').textContent = 'Cargando…';
+  try {
+    const since = Date.now() - 365 * DAY;
+    const [trips, refuels] = await Promise.all([
+      get(`trips?select=*&started_at=gte.${since}&order=started_at.desc`),
+      get(`refuels?select=*&at=gte.${since}&order=at.desc`),
+    ]);
+    data = { trips, refuels };
+    $('status').textContent = 'Actualizado ' + new Date().toLocaleTimeString('es-PE');
+  } catch (e) { $('status').textContent = e.message; }
+  render();
+}
+const fd = (ms, o) => new Date(ms).toLocaleString('es-PE', { timeZone: 'America/Lima', ...o });
+function render() {
+  const s = summarize(ws, [cfg.a, cfg.b], data.trips, data.refuels, +cfg.cost, +cfg.budget);
+  $('weekLabel').textContent = 'Semana del ' + fd(ws, { day: 'numeric', month: 'short' });
+  $('lines').innerHTML = s.lines.map(l =>
+    `<tr><td>${esc(l.d)}</td><td>${l.km.toFixed(1)}</td><td>${fmtS(l.used)}</td><td>${fmtS(l.paid)}</td>` +
+    `<td class="${l.bal >= 0 ? 'pos' : 'neg'}">${l.bal >= 0 ? '+' : '−'}${fmtS(Math.abs(l.bal))}</td></tr>`).join('');
+  const [p1, p2] = s.lines;
+  const bar = $('bar').children;
+  bar[0].style.width = s.totalKm ? (100 * (p1?.km || 0) / s.totalKm) + '%' : '0';
+  bar[1].style.width = s.totalKm ? (100 * (p2?.km || 0) / s.totalKm) + '%' : '0';
+  $('costLine').textContent = `Costo por km: ${fmtS(s.cost.v)} (${s.cost.basedOn}). Total: ${s.totalKm.toFixed(1)} km.`;
+  $('settle').textContent = s.settle ? `Para quedar a mano: ${s.settle.from} le pasa ${fmtS(s.settle.amt)} a ${s.settle.to}.` : '';
+  $('suggest').textContent = s.sug ? `Si repiten estos km, de S/ ${s.budget} le toca poner: ` + s.sug.map(([d, v]) => `${d} S/ ${v}`).join(' y ') + '.' : '';
+  $('trips').innerHTML = s.wt.length ? s.wt.map(t =>
+    `<li>${fd(t.started_at, { weekday: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${esc(t.driver)} · ${t.km.toFixed(1)} km</li>`).join('')
+    : '<li class="muted">Sin viajes esta semana.</li>';
+  $('refuels').innerHTML = s.wr.length ? s.wr.map(r => {
+    const g = (r.autonomy_after ?? 0) - (r.autonomy_before ?? 0);
+    return `<li>${fd(r.at, { weekday: 'short', day: 'numeric' })} · ${esc(r.payer)} · ${fmtS(r.soles)}${g > 0 ? ` · +${g} km de autonomía` : ''}</li>`;
+  }).join('') : '<li class="muted">Sin recargas esta semana.</li>';
+}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function show() {
+  $('setup').hidden = !!cfg; $('app').hidden = !cfg;
+  if (cfg) load();
+}
+$('save').onclick = () => {
+  cfg = { url: $('url').value.trim().replace(/\/$/, ''), key: $('key').value.trim(), code: $('code').value.trim(),
+          a: $('a').value.trim(), b: $('b').value.trim(), cost: $('cost').value, budget: $('budget').value };
+  localStorage.setItem('hunterkm', JSON.stringify(cfg)); show();
+};
+$('reconfig').onclick = () => {
+  for (const k of ['url', 'key', 'code', 'a', 'b', 'cost', 'budget']) $(k).value = cfg[k];
+  cfg = null; show();
+};
+$('prev').onclick = () => { ws -= 7 * DAY; render(); };
+$('next').onclick = () => { ws += 7 * DAY; render(); };
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+show();
+</script>
+</body>
+</html>
