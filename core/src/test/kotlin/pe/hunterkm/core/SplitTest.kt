@@ -45,11 +45,13 @@ class SplitTest {
         assertEquals(100.0, s.totalKm)
         // 80 % de S/ 100 para el hermano
         assertEquals(mapOf("Chebas" to 20, "Hermano" to 80), s.suggestedNext)
-        // Los dos pusieron S/ 50, pero el hermano consumió 4 veces más.
+        // Los dos pusieron S/ 50, pero el hermano usó el 80 %: le tocan S/ 80 y a Chebas S/ 20.
+        assertEquals(20.0, a.used, 1e-9)
+        assertEquals(80.0, b.used, 1e-9)
         val t = assertNotNull(s.settle)
         assertEquals("Hermano", t.from)
         assertEquals("Chebas", t.to)
-        assertEquals(60 * 50.0 / 127 / 2, t.soles, 1e-9)
+        assertEquals(30.0, t.soles, 1e-9)
     }
 
     @Test

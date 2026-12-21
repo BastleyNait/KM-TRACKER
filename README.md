@@ -16,22 +16,34 @@ App Android para repartir el combustible de la Changan Hunter según los km que 
 
 ## Cómo decide el reparto
 
-1. **Costo por km** = soles de las últimas recargas ÷ km de autonomía que agregaron. Si no hay recargas con autonomía, usa el valor de Ajustes (0.39 por defecto).
-2. **Consumo de cada uno** = sus km de la semana × costo por km.
-3. **Saldo** = lo que puso − lo que consumió. Lo que sobra queda en el tanque y es de los dos por igual, así que para quedar a mano el de menor saldo le pasa al otro la mitad de la diferencia.
-4. **Próxima semana:** los S/ 100 (50 + 50) repartidos según los km de esta semana.
+1. **Porcentaje de uso** = los km de cada uno ÷ los km de los dos en la semana (lunes a domingo).
+2. **Consumo de cada uno** = lo que se echó de combustible esa semana × su porcentaje. Si esa semana nadie echó, usa km × costo por km (soles de las últimas recargas ÷ autonomía que agregaron, o 0.39 de Ajustes).
+3. **Saldo** = lo que puso − lo que le tocaba. Para quedar a mano, el que puso de menos le pasa al otro lo que le falta.
+4. **Próxima semana:** los S/ 100 (50 + 50) repartidos según el porcentaje de esta semana.
 
-Ejemplo: los dos ponen S/ 50; tú manejas 20 km y tu hermano 80 km. Consumo: S/ 7.87 y S/ 31.50. Tu hermano te pasa S/ 11.81, o la semana siguiente ponen S/ 20 y S/ 80.
+Ejemplo: los dos ponen S/ 50; tú manejas 20 km y tu hermano 80 km (20 % y 80 %). De los S/ 100 te tocan S/ 20 y a él S/ 80, así que tu hermano te pasa S/ 30, o la semana siguiente ponen S/ 20 y S/ 80.
+
+¿Por qué km del GPS y no la autonomía? La autonomía es lo que el tablero calcula que queda, y sube o baja según cómo se maneja; para eso servían las fotos. La app mide los km reales de cada viaje sin fotos. Si en la ciudad la autonomía baja más rápido que los km, igual afecta a los dos, así que el porcentaje sale parecido.
 
 ## Instalar el APK
 
 ### Opción A: GitHub lo construye solo
 
-1. Sube esta carpeta a un repositorio privado de GitHub.
+1. Sube esta carpeta a un repositorio de GitHub (ya está en `KM-TRACKER`).
 2. Cada `push` a `main` corre el workflow **APK** (pestaña *Actions*). Al terminar, descarga el artefacto `hunter-km-apk` (es un .zip con el `.apk` adentro).
 3. En el celular: abre el `.apk` y permite "instalar apps desconocidas" para el navegador o el gestor de archivos.
 
-### Opción B: en tu compu con Android Studio
+### Opción B: en tu compu con Android Studio (sin GitHub Actions)
+
+1. Instala Android Studio y ábrelo.
+2. *File → Open* → elige la carpeta del repo `KM-TRACKER` (clónalo antes con `git clone`). Espera a que termine el "Gradle sync" (la primera vez descarga el SDK y tarda unos minutos).
+3. *Build → Build App Bundle(s) / APK(s) → Build APK(s)*. Al terminar, toca **locate** en el aviso: el archivo es `app/build/outputs/apk/debug/app-debug.apk`.
+4. Pásalo al celular (cable, Drive o WhatsApp a ti mismo), ábrelo y permite "instalar apps desconocidas" cuando lo pida.
+5. Si el celular está conectado por cable con la depuración USB activada, puedes tocar ▶ (*Run*) y Android Studio lo instala directo.
+
+Haz lo mismo en el celular de tu hermano: tiene que ser el mismo APK para que, al actualizar, Android no pida desinstalar.
+
+Por terminal:
 
 ```bash
 # Requiere JDK 17 y el Android SDK (Android Studio lo instala)

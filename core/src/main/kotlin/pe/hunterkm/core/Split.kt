@@ -84,19 +84,26 @@ fun summarize(
     val wRefuels = refuels.filter { !it.deleted && week.contains(it.at) }
 
     val names = (drivers + wTrips.map { it.driver } + wRefuels.map { it.payer }).distinct()
+    val kmBy = names.associateWith { d -> wTrips.filter { it.driver == d }.sumOf { it.km } }
+    val paidBy = names.associateWith { d -> wRefuels.filter { it.payer == d }.sumOf { it.soles } }
+    val totalKm = kmBy.values.sum()
+    val totalPaid = paidBy.values.sum()
+
+    // Reparto por porcentaje de uso: lo que se echó esta semana se reparte según los km de cada uno.
+    // El costo por km solo se usa si esa semana nadie echó combustible.
+    fun used(d: String): Double = when {
+        totalPaid > 0.0 && totalKm > 0.0 -> totalPaid * kmBy.getValue(d) / totalKm
+        else -> kmBy.getValue(d) * cost.solesPerKm
+    }
     val lines = names.map { d ->
-        val dt = wTrips.filter { it.driver == d }
-        val km = dt.sumOf { it.km }
         DriverLine(
             driver = d,
-            km = km,
-            trips = dt.size,
-            used = km * cost.solesPerKm,
-            paid = wRefuels.filter { it.payer == d }.sumOf { it.soles },
+            km = kmBy.getValue(d),
+            trips = wTrips.count { it.driver == d },
+            used = used(d),
+            paid = paidBy.getValue(d),
         )
     }
-    val totalKm = lines.sumOf { it.km }
-    val totalPaid = lines.sumOf { it.paid }
 
     // Presupuesto semanal total (por defecto 50 + 50) repartido según los km de esta semana.
     val budget = weeklyBudgetPerPerson * drivers.size.coerceAtLeast(1)
@@ -106,7 +113,8 @@ fun summarize(
         roundToTotal(drivers.associateWith { d -> budget * (lines.firstOrNull { it.driver == d }?.km ?: 0.0) / totalKm }, budget.roundToInt())
     }
 
-    // Para quedar a mano: igualar los saldos (lo que sobra en el tanque es de los dos por igual).
+    // Para quedar a mano: igualar los saldos. Con el reparto por uso los saldos suman cero,
+    // así que el que puso de menos le pasa al otro justo lo que le falta.
     val settle = run {
         val low = lines.minByOrNull { it.balance }
         val high = lines.maxByOrNull { it.balance }

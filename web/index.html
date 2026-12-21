@@ -93,12 +93,18 @@ function summarize(ws, drivers, trips, refuels, manual, budgetEach) {
   const wt = trips.filter(t => !t.discarded && t.started_at >= ws && t.started_at < we);
   const wr = refuels.filter(r => !r.deleted && r.at >= ws && r.at < we);
   const names = [...new Set([...drivers, ...wt.map(t => t.driver), ...wr.map(r => r.payer)])];
-  const lines = names.map(d => {
-    const km = wt.filter(t => t.driver === d).reduce((s, t) => s + t.km, 0);
-    const paid = wr.filter(r => r.payer === d).reduce((s, r) => s + r.soles, 0);
-    return { d, km, used: km * cost.v, paid, bal: paid - km * cost.v };
+  const base = names.map(d => ({
+    d,
+    km: wt.filter(t => t.driver === d).reduce((s, t) => s + t.km, 0),
+    paid: wr.filter(r => r.payer === d).reduce((s, r) => s + r.soles, 0),
+  }));
+  const totalKm = base.reduce((s, l) => s + l.km, 0);
+  const totalPaid = base.reduce((s, l) => s + l.paid, 0);
+  // Reparto por porcentaje de uso; el costo por km solo si esa semana nadie echó combustible.
+  const lines = base.map(l => {
+    const used = totalPaid > 0 && totalKm > 0 ? totalPaid * l.km / totalKm : l.km * cost.v;
+    return { ...l, used, bal: l.paid - used };
   });
-  const totalKm = lines.reduce((s, l) => s + l.km, 0);
   const sorted = [...lines].sort((x, y) => x.bal - y.bal);
   let settle = null;
   if (sorted.length > 1) {
